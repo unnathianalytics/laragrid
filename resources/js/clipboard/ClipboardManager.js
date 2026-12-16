@@ -17,8 +17,8 @@
  * When: KeyboardManager invokes copy() on Ctrl+C; GridCore routes the root `paste` event (NAV
  *       mode only — an open editor keeps native input paste) to paste().
  */
-import { formatValue } from '../format/formatters.js';
 import { editTextFor } from '../format/parse.js';
+import { displayTextFor } from '../format/plainText.js';
 import { el, setText } from '../util/dom.js';
 import { firstNavigable, lastNavigable } from '../util/geometry.js';
 
@@ -31,26 +31,9 @@ function parseTsv(text) {
     return lines.map((line) => line.split('\t'));
 }
 
-/**
- * Convert an explicitly HTML-formatted display value to the plain text users see. Besides
- * keeping markup out of spreadsheets, collapsing whitespace prevents indentation/newlines in
- * an HTML fragment from being interpreted as extra TSV rows or columns by Excel.
- */
-function htmlDisplayText(html) {
-    const template = document.createElement('template');
-    template.innerHTML = String(html == null ? '' : html);
-    return (template.content.textContent || '').replace(/\s+/g, ' ').trim();
-}
-
 /** A header label as one TSV field: an embedded tab or newline would split the header cell. */
 function labelText(text) {
     return String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
-}
-
-/** The read-only clipboard value must match the painted cell, never its backing HTML fragment. */
-function displayTextFor(column, value) {
-    const display = formatValue(column.format, value);
-    return column.html ? htmlDisplayText(display) : display;
 }
 
 export default class ClipboardManager {
@@ -70,12 +53,14 @@ export default class ClipboardManager {
     /**
      * Serialize the current selection to a TSV string — display values (readonly) or canonical
      * edit text (editable), so an editable copy → paste round-trips to identical model values.
+     * An `->html()` cell always copies its visible text: its markup is never edit text, and it
+     * can be the only cell copied now that a locked cell takes the cursor.
      * A select-all selection starts with the header rows, as a spreadsheet copy of a whole table.
      */
     selectionToTsv() {
         const grid = this.store.selectedCells();
         const editable = this.store.editable;
-        const rows = grid.map((cells) => cells.map((cell) => editable
+        const rows = grid.map((cells) => cells.map((cell) => editable && !cell.column.html
             ? editTextFor(cell.column, cell.value)
             : displayTextFor(cell.column, cell.value)));
         const sel = this.store.selection;
@@ -148,6 +133,14 @@ export default class ClipboardManager {
         if (!this.store.editable || !anchor || !ctx.editor || !ctx.sync) {
             return;
         }
+        // The cursor may rest on a computed / formula / readonly cell (to read or copy it). A
+        // paste anchored there is refused: mapping the block onto the next editable column
+        // would write the values one column away from where the operator pointed.
+        const anchorColumn = this.store.columnByKey(anchor.colKey);
+        if (!anchorColumn || !anchorColumn.editable) {
+            this.announce('This cell is read-only.');
+            return;
+        }
         const matrix = this.withoutCopiedHeader(parseTsv(text));
         if (matrix.length === 0) {
             return;
@@ -174,7 +167,7 @@ export default class ClipboardManager {
      * trailing fields count as blank (a spreadsheet range can end before a blank-label column).
      */
     withoutCopiedHeader(matrix) {
-        const mask = this.store.navigabilityMask();
+        const mask = this.store.focusMask();
         const c0 = firstNavigable(mask);
         if (c0 < 0) {
             return matrix;

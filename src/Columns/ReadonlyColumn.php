@@ -6,7 +6,8 @@ namespace LaraGrid\Columns;
 
 /**
  * What: An explicitly display-only text column — identical to TextColumn in M1, but named
- *       to signal "never editable" and to be skipped by navigation/editing later.
+ *       to signal "never editable". The Enter/Tab entry flow skips it (FocusMode::Never); the
+ *       mouse and the arrow keys still put the cursor on it, so it can be read and copied.
  *
  * Why:  The plan's column set distinguishes Readonly from Text so that when editing lands
  *       (M2+), the keyboard/skip logic and the op applier can reject writes to this column

@@ -31,6 +31,9 @@ it('serializes action meta, synthetic columns and per-row action bags', function
     $keys = array_column($config['columns'], 'key');
     expect($keys[0])->toBe('_select');
     expect(end($keys))->toBe('_actions');
+    // Chrome cells never take the cursor (a click on them selects the row).
+    expect($config['columns'][0]['navigable'])->toBeFalse();
+    expect(end($config['columns'])['navigable'])->toBeFalse();
 
     // Row bags: url resolved per row (locked row → edit omitted); call visibility applied.
     $rows = $config['rows'];

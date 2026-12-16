@@ -25,7 +25,7 @@ use LaraGrid\Columns\FocusMode;
  */
 trait CanEdit
 {
-    /** Focus mode for keyboard navigation (Always | Manual | Never). */
+    /** Focus mode for the Enter/Tab entry flow (Always | Manual | Never); see FocusMode. */
     protected FocusMode $focusMode = FocusMode::Always;
 
     /** Default value or Closure fn(array $row = []): mixed resolved on fresh row creation. */
@@ -148,6 +148,13 @@ trait CanEdit
         return $this;
     }
 
+    /**
+     * What: The column's effective entry-flow mode: Never when the column cannot be edited
+     *       (readonly, or no editor), else the declared mode.
+     * Why:  Enter/Tab must never stop on a cell the operator cannot type into. The cursor can
+     *       still land on it by mouse or arrows (isNavigable() stays true).
+     * When: Serialized as `focusMode`.
+     */
     public function getFocusMode(): FocusMode
     {
         if ($this->readonly === true || ! $this->isEditable()) {

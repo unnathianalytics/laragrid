@@ -2,8 +2,10 @@
  * What: The selection/navigation COMMAND surface. It interprets high-level intents (move, extend,
  *       select row/column/all, collapse, click, shift-click) into concrete active-cell + selection
  *       mutations on the StateStore, doing the index arithmetic through util/geometry against the
- *       store's navigability mask. It also owns the delegated `pointerdown` on the grid root for
- *       mouse selection (cell click, shift-click range, header→column, gutter→row).
+ *       store's mask for the intent (maskFor: the focus mask — every value cell, locked or not —
+ *       except the Enter/Tab wrap of an editable grid, which follows the entry mask). It also
+ *       owns the delegated `pointerdown` on the grid root for mouse selection (cell click,
+ *       shift-click range, header→column, gutter→row).
  * Why:  Plan §2.4/D7: the StateStore is the single mutable state and only emits changes; the
  *       manager decides WHAT to set so KeyboardManager and the mouse both funnel through one
  *       place. Keeping the geometry in util/geometry (vector-tested) means this file is pure
@@ -51,14 +53,14 @@ export default class SelectionManager {
 
     /**
      * Ensure there is an active cell — used when the grid first gains focus with no selection.
-     * Lands on the first navigable cell of the first row.
+     * Lands on the first row's landing cell: the first entry cell of an editable grid, the first
+     * value cell of a readonly grid (StateStore.landingColIndex).
      */
     ensureActive() {
         if (this.store.active) {
             return;
         }
-        const mask = this.store.navigabilityMask();
-        const col = firstNavigable(mask);
+        const col = this.store.landingColIndex();
         if (col < 0 || this.store.rowCount() === 0) {
             return;
         }
@@ -71,17 +73,17 @@ export default class SelectionManager {
     // ---- Keyboard-driven commands --------------------------------------------------------
 
     /**
-     * Intents whose landing must HOP OVER per-row locked cells (lockedWhen): the horizontal/
-     * serpentine entry flow. Vertical and jump intents may still land on a locked cell — it is
-     * inert (no editor), not invisible, so arrows/clicks can inspect it.
+     * Intents whose landing must HOP OVER per-row locked cells (lockedWhen): the serpentine
+     * entry flow only (Tab / Enter). Arrow, jump and paging intents may land on a locked cell —
+     * it is inert (no editor), not invisible, so arrows/clicks can inspect and copy it.
      * @type {Set<string>}
      */
-    static LOCK_SKIPPING_INTENTS = new Set(['left', 'right', 'nextWrap', 'prevWrap']);
+    static LOCK_SKIPPING_INTENTS = new Set(['nextWrap', 'prevWrap']);
 
     /**
      * Move the active cell by a geometry intent, collapsing any range to the new single cell.
-     * Horizontal/wrap intents re-resolve past locked landings (the D/C-gated amount cell is
-     * never a serpentine stop), staying put when no unlocked landing exists.
+     * Wrap intents re-resolve past locked landings (the D/C-gated amount cell is never a
+     * serpentine stop), staying put when no unlocked landing exists.
      * @param {string} intent
      * @returns {'next'|'prev'|null} a boundary-escape signal (Tab/Enter off the grid edge), else null
      */
@@ -168,7 +170,7 @@ export default class SelectionManager {
             row,
             col,
             rowCount: this.store.rowCount(),
-            mask: this.store.navigabilityMask(),
+            mask: this.store.maskFor(intent),
             // Only the page intents read it, and measuring it costs two getComputedStyle
             // calls plus a clientHeight read — not something every arrow key should pay.
             page: intent === 'pageUp' || intent === 'pageDown' ? this.pageSize() : 0,
@@ -189,10 +191,10 @@ export default class SelectionManager {
         return 20;
     }
 
-    /** Select every navigable cell (Ctrl+A). Active stays where it is (or first cell). */
+    /** Select every value cell (Ctrl+A), locked ones included. Active stays where it is (or first cell). */
     selectAll() {
         this.ensureActive();
-        const mask = this.store.navigabilityMask();
+        const mask = this.store.focusMask();
         const c0 = firstNavigable(mask);
         const c1 = lastNavigable(mask);
         const lastRow = Math.max(0, this.store.rowCount() - 1);
@@ -247,8 +249,9 @@ export default class SelectionManager {
             this.refs.root.focus({ preventScroll: true });
         }
 
-        // Serial gutter (non-navigable) → row selection.
-        if (!column || (column.navigable === false && column.focusMode !== 'manual')) {
+        // Serial gutter / chrome cells (non-navigable) → row selection. Every value cell — locked
+        // or not — takes the cursor, so it can be read and copied.
+        if (!column || column.navigable === false) {
             this.selectRow(rowKey);
             return;
         }
@@ -336,10 +339,10 @@ export default class SelectionManager {
         return column ? column.key : null;
     }
 
-    /** Select an entire row (all navigable columns of that row). */
+    /** Select an entire row (all value cells of that row, locked ones included). */
     selectRow(rowKey) {
         const row = this.store.rowIndexOf(rowKey);
-        const mask = this.store.navigabilityMask();
+        const mask = this.store.focusMask();
         const c0 = firstNavigable(mask);
         const c1 = lastNavigable(mask);
         if (row < 0 || c0 < 0) {
@@ -353,9 +356,9 @@ export default class SelectionManager {
     /** Select an entire column (all rows of that column). */
     selectColumn(colKey) {
         const col = this.store.colIndexOf(colKey);
-        const mask = this.store.navigabilityMask();
+        const mask = this.store.focusMask();
         if (col < 0 || !mask[col]) {
-            return; // non-navigable columns (serial) aren't column-selectable
+            return; // chrome columns (serial gutter) aren't column-selectable; locked value columns are
         }
         const lastRow = Math.max(0, this.store.rowCount() - 1);
         if (this.store.rowCount() === 0) {

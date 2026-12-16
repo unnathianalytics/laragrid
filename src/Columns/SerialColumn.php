@@ -42,8 +42,8 @@ final class SerialColumn extends Column
     }
 
     /**
-     * The gutter is a reading anchor and (M2) the row-selection handle, never a navigation
-     * target — arrows/Tab step over it so the active cell only ever sits on a value cell.
+     * The gutter is a reading anchor and (M2) the row-selection handle, never a cursor target:
+     * it holds no value of its own, so arrows/Tab step over it and a click selects the row.
      */
     public function isNavigable(): bool
     {

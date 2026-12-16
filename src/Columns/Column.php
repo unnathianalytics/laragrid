@@ -354,17 +354,21 @@ abstract class Column
     }
 
     /**
-     * Whether keyboard navigation lands on this column's cells.
+     * What: Whether the cursor (the active cell) may land on this column's cells — by mouse,
+     *       arrows, Home/End, selection and copy.
      *
-     * Why: M2 navigation steps over non-navigable columns (the serial gutter, hidden columns)
-     *      so the active cell only ever sits on a real value cell. This is the ONE skip
-     *      predicate the client applies (StateStore.isNavigable); serializing it here — rather
-     *      than sniffing the type in JS — keeps the client type-agnostic. M4 widens the notion
-     *      (readonly/disabled cells) by overriding this without changing the JS engine.
+     * Why:  Every value cell must be selectable, readable and copyable, also when it is locked:
+     *       a computed, formula or readonly cell is inert (no editor), not invisible. Only the
+     *       chrome columns that hold no value of their own (the serial gutter, hidden columns,
+     *       the synthetic bulk-select and row-actions cells) override this to false. Whether
+     *       the Enter/Tab entry flow of an editable grid stops on a cell is a different question,
+     *       answered by the serialized `focusMode` (see FocusMode), never by this flag.
+     *
+     * When: Serialized as `navigable` by toArray(); the client builds its focus mask from it.
      */
     public function isNavigable(): bool
     {
-        return $this->getFocusMode() === FocusMode::Always;
+        return true;
     }
 
     /**

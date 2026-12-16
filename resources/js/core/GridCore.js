@@ -39,6 +39,7 @@ import RowActivator from '../interact/RowActivator.js';
 import ActionRunner from '../interact/ActionRunner.js';
 import RowDragger from '../interact/RowDragger.js';
 import ViewsManager from '../views/ViewsManager.js';
+import { lastNavigable } from '../util/geometry.js';
 import '../edit/builtin.js';
 
 export default class GridCore {
@@ -683,7 +684,12 @@ export default class GridCore {
         }
     }
 
-    /** Whether the active cell is the grid's last navigable cell (Tab would escape). */
+    /**
+     * Whether forward Tab would leave the grid from the active cell: it sits on the last row
+     * with no cell of Tab's own mask (StateStore.maskFor('nextWrap') — the entry mask on an
+     * editable grid) to its right. The cursor may rest on a locked trailing cell (an arrow or
+     * a click put it there); Tab from it leaves the grid as from the last entry cell.
+     */
     isAtLastNavigableCell() {
         const active = this.store.active;
         if (!active) {
@@ -694,9 +700,9 @@ export default class GridCore {
         if (!lastRow || lastRow._k !== active.rowKey) {
             return false;
         }
-        const columns = this.store.visibleColumns().filter((c) => c.navigable !== false);
-        const last = columns[columns.length - 1];
-        return !!last && last.key === active.colKey;
+        const last = lastNavigable(this.store.maskFor('nextWrap'));
+        const col = this.store.colIndexOf(active.colKey);
+        return last >= 0 && col >= last;
     }
 
     /** Focus a host selector, retrying briefly (a button may re-enable a tick later). */
@@ -968,7 +974,7 @@ export default class GridCore {
                 return;
             }
 
-            const firstCol = this.store.navigabilityMask().indexOf(true);
+            const firstCol = this.store.landingColIndex();
             const addr = firstCol >= 0 ? this.store.addressAt(0, firstCol) : null;
             if (addr) {
                 this.store.setActive(addr);
@@ -998,7 +1004,11 @@ export default class GridCore {
         return key;
     }
 
-    /** Fill the active cell's column down across the current selection (Ctrl+D). */
+    /**
+     * Fill the active cell's column down across the current selection (Ctrl+D). A column that
+     * cannot be edited (computed / formula / readonly) is refused up front: the cursor may rest
+     * on it to read or copy, but a fill would write values the server refuses.
+     */
     rowFillDown() {
         const sel = this.store.selection;
         const active = this.store.active;
@@ -1006,6 +1016,13 @@ export default class GridCore {
             return;
         }
         const colKey = active.colKey;
+        const column = this.store.columnByKey(colKey);
+        if (!column || !column.editable) {
+            if (this.announcer) {
+                this.announcer.message('This cell is read-only.');
+            }
+            return;
+        }
         // Collect the row keys spanned by the selection (or just the active row → no-op).
         const r0 = sel ? sel.r0 : this.store.rowIndexOf(active.rowKey);
         const r1 = sel ? sel.r1 : r0;

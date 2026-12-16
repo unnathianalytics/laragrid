@@ -8,8 +8,9 @@
  *       *interaction* state, but it is still mutable state, so it belongs here too (plan D7) — the
  *       SelectionManager/KeyboardManager are the command surface that decides WHAT to set; the
  *       painter/statusbar/announcer are read-only subscribers to the change events. Movement math
- *       is done in index space by util/geometry against navigabilityMask(); the store stores the
- *       *result* as stable {rowKey,colKey} so it survives an M3 row replacement.
+ *       is done in index space by util/geometry against maskFor(intent) — the focus mask (every
+ *       value cell) or, for the Enter/Tab wrap of an editable grid, the entry mask; the store
+ *       stores the *result* as stable {rowKey,colKey} so it survives an M3 row replacement.
  * When: Built by GridCore from the @js() config at init; read by the Renderer and the M2 managers.
  */
 import { evaluate as evalExpr } from '../formula/ExprEval.js';
@@ -137,6 +138,13 @@ class HiddenColumnSet extends Set {
 }
 
 export default class StateStore {
+    /**
+     * The serpentine entry intents (Tab / Shift+Tab, entry-keymap Enter / Shift+Enter): the only
+     * movement an editable grid resolves against the entry mask (see maskFor).
+     * @type {Set<string>}
+     */
+    static WRAP_INTENTS = new Set(['nextWrap', 'prevWrap']);
+
     /**
      * @param {object} config the declarative config from ConfigSerializer
      * @param {import('./EventBus').default} bus
@@ -656,13 +664,65 @@ export default class StateStore {
     // ---- Cell addressing (index <-> key) --------------------------------------------------
 
     /**
-     * Navigability mask over the VISIBLE columns, in display order — true where the active cell
-     * may land (a column's serialized `navigable`; false for the serial gutter / hidden columns).
-     * This is the ONE skip predicate util/geometry consumes; M4 widens `navigable` upstream.
+     * What: The FOCUS mask over the visible columns, in display order — true where the cursor
+     *       may land: every value cell, locked or not (a column's serialized `navigable`; false
+     *       only for the serial gutter, hidden columns and the synthetic select/actions cells).
+     * Why:  A computed, formula or readonly cell is inert, not invisible: the operator must be
+     *       able to click it, arrow onto it, select it and copy it.
+     * When: Arrows, Home/End, Ctrl+arrows, paging, Shift+arrows, mouse click/drag, Ctrl+A,
+     *       row/column select, the clipboard header — and every intent on a readonly grid.
      * @returns {boolean[]}
      */
-    navigabilityMask() {
+    focusMask() {
+        return this.visibleColumns().map((c) => c.navigable !== false);
+    }
+
+    /**
+     * What: The ENTRY mask — the focus mask narrowed to the cells the Enter/Tab entry flow stops
+     *       on: the column's `focusMode` is 'always' (not 'manual', not 'never' — the server
+     *       serializes 'never' for every column that cannot be edited).
+     * Why:  The Busy/Tally serpentine walks only the fields an operator types into; locked and
+     *       semi-variable fields are reached by mouse or arrows instead.
+     * When: The wrap intents of an EDITABLE grid (maskFor) and the editable landing cell.
+     * @returns {boolean[]}
+     */
+    entryMask() {
         return this.visibleColumns().map((c) => c.navigable !== false && c.focusMode !== 'manual' && c.focusMode !== 'never');
+    }
+
+    /**
+     * The mask a movement intent resolves against: the entry mask for the Enter/Tab wrap
+     * (`nextWrap` / `prevWrap`) of an editable grid, else the focus mask. A readonly grid has no
+     * entry flow, so there Tab and Enter also visit every value cell — and so does an editable
+     * grid that declares no entry column at all (Tab must still move and leave the grid).
+     * @param {string} intent a util/geometry intent
+     * @returns {boolean[]}
+     */
+    maskFor(intent) {
+        if (this.editable && StateStore.WRAP_INTENTS.has(intent)) {
+            const entry = this.entryMask();
+            if (entry.includes(true)) {
+                return entry;
+            }
+        }
+        return this.focusMask();
+    }
+
+    /**
+     * The visible column index the cursor lands on when it has no better target (first focus,
+     * a new auto-appended row, the draft row after a delete, a reseed, the error navigator's
+     * fallback): the first ENTRY column of an editable grid (falling back to the first focusable
+     * column when no column is for entry), the first focusable column of a readonly grid.
+     * @returns {number} the column index, or -1 when no column can take the cursor
+     */
+    landingColIndex() {
+        if (this.editable) {
+            const entry = this.entryMask().indexOf(true);
+            if (entry >= 0) {
+                return entry;
+            }
+        }
+        return this.focusMask().indexOf(true);
     }
 
     /** The visible column index for a column key, or -1. */
@@ -1434,7 +1494,7 @@ export default class StateStore {
      * describes rows that may no longer exist. Drop it all, adopt the authoritative rows through
      * the setRows repaint seam (rows:changed → body repaint + painter/error re-asserts), and
      * re-anchor the active cell: kept if its row survived (a failure reseed preserves kept-row
-     * keys), else the first navigable cell so the keyboard flow never dies with the old rows.
+     * keys), else the landing cell (landingColIndex) so the keyboard flow never dies with the old rows.
      *
      * @param {object[]} rows the server-serialized rows (`config.rows` shape — _k + _labels intact)
      */
@@ -1494,7 +1554,7 @@ export default class StateStore {
             // Same key, possibly a different index — setActive re-collapses the selection rect.
             this.setActive(this.active);
         } else {
-            const colIndex = this.navigabilityMask().indexOf(true);
+            const colIndex = this.landingColIndex();
             const addr = colIndex >= 0 ? this.addressAt(0, colIndex) : null;
             if (addr) {
                 this.setActive(addr);

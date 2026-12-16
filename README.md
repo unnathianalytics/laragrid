@@ -429,7 +429,7 @@ That shared tail is where the similarity ends. They answer two different questio
 | | `->focusOutTo(selector)` | `->onCompleteFocus(selector)` |
 |---|---|---|
 | **Question it answers** | "Where does Tab go when it leaves the grid?" | "Where does focus go when entry is *finished*?" |
-| **Trigger** | Forward Tab pressed on the **last navigable cell** | The **completion signal** — an `->endOfListOption()` pick, or Enter past the last cell once `->completeWhenBalanced()` balances |
+| **Trigger** | Forward Tab pressed on the last row with **no cell left for Tab** (the last entry cell, or a locked cell after it) | The **completion signal** — an `->endOfListOption()` pick, or Enter past the last cell once `->completeWhenBalanced()` balances |
 | **Meaning** | Positional — the cursor ran out of grid | Semantic — the operator declared they're done |
 | **Fires `lgrid:complete`?** | **No.** It's a navigation intercept, nothing else | **Yes.** The event dispatches first; the focus move is the packaged reaction to it |
 | **Applies to** | Any grid, editable or readonly | Editable grids that declare a completion source |
@@ -600,29 +600,35 @@ Use `visible(false)` only for a definition-level hidden column that operators mu
 
 ### Column focus modes & defaults (`->focusMode()`) `[v1.20.0+]`
 
-Control how keyboard navigation (<kbd>Tab</kbd> / <kbd>Enter</kbd>) traverses cells, mirroring ERP and voucher entry field behaviors (e.g. Fixed, Semi-Variable, Variable):
+Control which cells the <kbd>Enter</kbd> / <kbd>Tab</kbd> entry flow of an editable grid stops on, mirroring ERP and voucher entry field behaviors (e.g. Fixed, Semi-Variable, Variable):
 
 ```php
 use LaraGrid\Columns\FocusMode;
 
-// Variable (Default): Always receives sequential keyboard focus
+// Variable (Default): Enter / Tab stop on the cell
 TextColumn::make('party_name')
     ->focusMode(FocusMode::Always);
 
-// Semi-Variable: Skipped on keyboard navigation (Tab/Enter), focusable and editable on mouse click
+// Semi-Variable: Enter / Tab skip the cell; it stays editable
 DecimalColumn::make('qty')
     ->focusMode(FocusMode::Manual, default: 1);
 
-// Fixed: Skipped on keyboard navigation, read-only / non-editable, dynamic Closure default
+// Fixed: Enter / Tab skip the cell; it is read-only (dynamic Closure default)
 DateColumn::make('vch_date')
     ->focusMode(FocusMode::Never, default: fn () => now()->format('Y-m-d'));
 ```
 
-| Mode | Enum / String | Keyboard Focus (<kbd>Tab</kbd>/<kbd>Enter</kbd>) | Mouse Click / Selection |
-|---|---|---|---|
-| **Variable** (Default) | `FocusMode::Always` / `'always'` | **Focused** | Editable |
-| **Semi-Variable** | `FocusMode::Manual` / `'manual'` | Skipped | **Editable on Click** |
-| **Fixed** | `FocusMode::Never` / `'never'` | Skipped | Readonly |
+| Mode | Enum / String | Entry flow (<kbd>Tab</kbd>/<kbd>Enter</kbd>) | Mouse click / arrow keys | Editing |
+|---|---|---|---|---|
+| **Variable** (Default) | `FocusMode::Always` / `'always'` | **Stops** | Cursor lands | Editable |
+| **Semi-Variable** | `FocusMode::Manual` / `'manual'` | Skipped | Cursor lands | **Editable** |
+| **Fixed** | `FocusMode::Never` / `'never'` | Skipped | Cursor lands | Read-only |
+
+`[v1.47.0+]` Every value cell takes the cursor. A column that cannot be edited (`ComputedColumn`,
+`FormulaColumn`, `ReadonlyColumn`, `->readonly()`) is `FocusMode::Never` automatically: the entry
+flow skips it, but a click, the arrow keys, Home/End, selection and <kbd>Ctrl</kbd>+<kbd>C</kbd>
+reach it, so the operator can read and copy it. Typing, paste and fill-down there do nothing. Only
+the `SerialColumn` gutter (a click selects the row) and hidden columns never take the cursor.
 
 * **Default value callbacks**: `->default($value)` accepts static scalar values or dynamic Closure callbacks (`fn (array $row = []) => mixed`). When fresh rows are created via `gridMountRows()` or auto-append, column defaults populate automatically.
 
@@ -953,7 +959,7 @@ silently giving you a lifetime you did not ask for.
 The keyboard is not a bolt-on — it is the primary interface, engineered the way Excel,
 Tally and Busy trained a generation of operators. One navigation engine drives all three
 modes: the grid is a single tab stop with a roving active cell (`aria-activedescendant`,
-no per-cell tabindex), every movement resolves against the same navigability mask, and
+no per-cell tabindex), every value cell — locked or not — can take the cursor, and
 what a key *does* simply deepens with the mode:
 
 | | Display | Readonly `query()` | Editable |
@@ -989,7 +995,8 @@ decision ladder:
    the instant the host fires `lgrid:panel-done`. This fires on the nav-mode Enter too, so
    re-entering a filled cell and pressing Enter re-opens the panel with its saved values.
 5. **Otherwise: advance.** Serpentine — rightward through the row's *editable, unlocked*
-   cells (readonly, `lockedWhen`, and hidden columns are never visited), wrapping to the
+   cells (readonly, computed, formula, `FocusMode::Manual`, `lockedWhen`, and hidden columns are
+   never visited — an arrow or a click still reaches them), wrapping to the
    first editable cell of the next row. Inside an open editor the same Enter first
    commits: optimistic cast client-side, authoritative cast + validation + hooks +
    formula recompute server-side, then the advance runs.
@@ -1026,26 +1033,33 @@ popup forms retain their normal browser keyboard behavior.
 | Shortcut | Action | Available in |
 |---|---|---|
 | `Arrow Up` / `Arrow Down` | Move one row in the same column | All grids |
-| `Arrow Left` / `Arrow Right` | Move one navigable cell left or right | All grids |
+| `Arrow Left` / `Arrow Right` | Move one cell left or right; locked cells included `[v1.47.0+]` | All grids |
 | `Ctrl+Arrow Up` / `Ctrl+Arrow Down` | Jump to the first or last row in the same column | All grids |
-| `Ctrl+Arrow Left` / `Ctrl+Arrow Right` | Jump to the first or last navigable cell in the row | All grids |
-| `Home` / `End` | Move to the first or last navigable cell in the row | All grids |
-| `Ctrl+Home` / `Ctrl+End` | Move to the first or last navigable cell in the grid | All grids |
+| `Ctrl+Arrow Left` / `Ctrl+Arrow Right` | Jump to the first or last cell in the row | All grids |
+| `Home` / `End` | Move to the first or last cell in the row | All grids |
+| `Ctrl+Home` / `Ctrl+End` | Move to the first or last cell in the grid | All grids |
 | `Page Up` / `Page Down` | Move up or down by one visible page | All grids |
-| `Tab` / `Shift+Tab` | Move forward or backward, wrapping between rows; at the grid boundary, move focus out | All grids |
+| `Tab` / `Shift+Tab` | Move forward or backward, wrapping between rows; at the grid boundary, move focus out. On an editable grid only through the entry cells | All grids |
 | `Enter` | Move right and wrap to the next row; on an editable cell, use the context-aware entry flow described above | `entry` keymap |
 | `Shift+Enter` | Move left and wrap to the previous row | `entry` keymap |
 | `Enter` / `Shift+Enter` | Move down / up in the same column | `excel` keymap |
 
 On a non-editable grid with `->rowActivate()`, plain `Enter` activates the focused row
-instead of moving. Per-row locked cells are skipped by horizontal and wrapping movement.
+instead of moving.
+
+`[v1.47.0+]` Every value cell takes the cursor: the arrow keys, Home/End, paging and a click
+land on locked cells too (computed, formula, readonly, `FocusMode::Manual`, per-row
+`lockedWhen`), so they can be read and copied. On an editable grid, Tab and the `entry`-keymap
+Enter skip them and walk only the entry cells. Typing, paste and fill-down on a locked cell do
+nothing; Enter there advances to the next entry cell. Only the serial gutter (a click selects
+the row) and hidden columns never take the cursor.
 
 #### Selection and clipboard
 
 | Shortcut | Action | Available in |
 |---|---|---|
 | `Shift+Arrow` | Extend the selection in that direction | All grids |
-| `Ctrl+A` | Select all navigable grid cells | All grids |
+| `Ctrl+A` | Select every grid cell, locked cells included | All grids |
 | `Ctrl+C` | Copy the selection as TSV for Excel or another grid; after `Ctrl+A`, the copy starts with the column headers | All grids |
 | `Ctrl+V` | Paste TSV starting at the active cell; may add rows when `->autoAppend()` is enabled. A first row equal to the grid's headers is skipped. Labels pasted onto a server-mode picker column resolve on the server through its `optionsUsing()` closure; an unmatched or ambiguous label is flagged, never stored `[v1.46.0+]` | Editable grids |
 | `Escape` | Collapse a range selection to the active cell | All grids |
@@ -1058,7 +1072,7 @@ instead of moving. Per-row locked cells are skipped by horizontal and wrapping m
 | `Space` | Toggle a `CheckboxColumn` or `YesNoColumn` without advancing | Editable grids |
 | `Y` / `N` | Set a `YesNoColumn` and advance | Editable grids |
 | `Enter` / `Shift+Enter` | Commit and advance forward / backward according to the active keymap | While editing |
-| `Tab` / `Shift+Tab` | Commit and move to the next / previous navigable cell | While editing |
+| `Tab` / `Shift+Tab` | Commit and move to the next / previous entry cell | While editing |
 | `Escape` | Cancel the edit and restore the committed value | While editing |
 | `+ - * / ( )`, leading `=` | Type arithmetic into a number cell; `Enter` commits the result (`1250*12` → `15000`). A malformed entry (`1+`) keeps the editor open with "Not a valid number or expression." `[v1.46.0+]` | Number cells |
 | `Delete` | Clear every editable, unlocked cell in the current selection | Editable grids |
@@ -1285,6 +1299,24 @@ MIT © Unnathi Analytics
 ## What's new
 
 The main features and fixes of each release, newest first.
+
+### v1.47.0 — 2026-12-16
+
+- **Every value cell takes the cursor.** A click, the arrow keys, Home/End, paging,
+  Shift+arrows, Ctrl+A and row/column select now reach the cells of `ComputedColumn`,
+  `FormulaColumn`, `ReadonlyColumn`, `->readonly()`, `FocusMode::Manual` and per-row `lockedWhen`
+  columns, so the operator can read and copy them. Before, a click on such a cell selected the
+  whole row and the arrows jumped over it.
+- Unchanged: on an editable grid, Tab and the `entry`-keymap Enter still walk only the entry
+  cells, and the first focus, a new auto-appended row and a reseed still start on the first
+  entry cell. On a readonly grid, Tab and Enter now stop on every value cell.
+- A locked cell stays locked: typing, paste (*This cell is read-only.*) and fill-down there do
+  nothing, and Enter advances to the next entry cell (a required readonly cell never blocks).
+- Copy and the screen-reader announcement give an `->html()` cell's visible text, never its
+  markup, on every grid.
+- Behaviour change: `Column::isNavigable()` (the serialized `navigable`) now means "the cursor
+  may land here" and is true for every column except `SerialColumn`, `HiddenColumn` and the
+  synthetic bulk-select and row-actions cells. The entry flow reads `focusMode` instead.
 
 ### v1.46.1 — 2026-11-04
 

@@ -303,11 +303,16 @@ export default class KeyboardManager {
      * per row by the declarative `requiredWhen` (store.cellRequired — e.g. the voucher's
      * active-side amount under its D/C selector). A per-row 'dynamic' (closure) required stays
      * a server-only verdict the client can't resolve, so those never block (the server verdict
-     * arrives on commit instead).
+     * arrives on commit instead). A cell the operator cannot fill — a non-editable column, or a
+     * per-row locked cell, where an arrow or a click may have put the cursor — never blocks
+     * either: Enter advances from it to the next entry cell.
      */
     isBlankRequired(addr) {
         const column = this.store.columnByKey(addr.colKey);
         const hit = this.store.rowByKey.get(addr.rowKey);
+        if (!column || !column.editable || (hit && this.store.cellLocked(hit.row, column))) {
+            return false;
+        }
         if (!this.store.cellRequired(hit ? hit.row : null, column)) {
             return false;
         }

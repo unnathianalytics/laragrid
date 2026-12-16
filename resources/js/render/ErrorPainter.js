@@ -287,8 +287,8 @@ export default class ErrorPainter {
             return;
         }
         // A message without a cell (grid level, or a row that is gone): land on the first
-        // navigable cell and read the message out, so the operator still learns what is wrong.
-        const colIndex = this.store.navigabilityMask().indexOf(true);
+        // row's landing cell and read the message out, so the operator still learns what is wrong.
+        const colIndex = this.store.landingColIndex();
         const addr = colIndex >= 0 ? this.store.addressAt(0, colIndex) : null;
         if (addr) {
             this.store.setActive(addr);

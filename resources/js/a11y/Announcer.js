@@ -9,7 +9,7 @@
  *       change events; message() is also called directly by the clipboard hook.
  */
 import { setText } from '../util/dom.js';
-import { formatValue } from '../format/formatters.js';
+import { displayTextFor } from '../format/plainText.js';
 
 export default class Announcer {
     /**
@@ -51,7 +51,8 @@ export default class Announcer {
             const rowIndex = this.store.rowIndexOf(addr.rowKey);
             const value = this.store.rawValueAt(rowIndex, this.store.colIndexOf(addr.colKey));
             const label = column ? column.label : addr.colKey;
-            const shown = column ? formatValue(column.format, value) : String(value ?? '');
+            // An ->html() cell is read as its visible text, never its markup.
+            const shown = column ? displayTextFor(column, value) : String(value ?? '');
             return `${label}, row ${rowIndex + 1}${shown ? ', ' + shown : ''}`;
         });
     }

@@ -18,7 +18,6 @@
  */
 import { editorFor } from './EditorRegistry.js';
 import { parseValue, editTextFor, refusalMessage } from '../format/parse.js';
-import { firstNavigable } from '../util/geometry.js';
 import Lru from '../util/lru.js';
 import { optionCacheKey } from './optionCacheKey.js';
 
@@ -687,7 +686,7 @@ export default class EditorManager {
 
     /**
      * Serpentine-advance forward (nextWrap); if we're on the last row's last EDITABLE cell and
-     * auto-append is on, insert a blank row and land on its first navigable cell instead
+     * auto-append is on, insert a blank row and land on its first entry cell instead
      * (Tally growth, G4) — UNLESS the grid's complete guard is satisfied (layout.complete,
      * e.g. the voucher balanced): then the entry is done, so instead of growing the grid the
      * host is signalled (grid:complete → the root's `lgrid:complete` DOM event) to take focus
@@ -702,7 +701,7 @@ export default class EditorManager {
             const newKey = 'r' + this.store.nextSeq() + Math.random().toString(36).slice(2, 6);
             this.store.insertRow(newKey);
             this.sync.enqueue({ seq: this.store.nextSeq(), t: 'insert', as: newKey }, [], { flush: true });
-            const col = firstNavigable(this.store.navigabilityMask());
+            const col = this.store.landingColIndex();
             const addr = this.store.addressAt(this.store.rowIndexOf(newKey), col);
             if (addr) {
                 this.store.setActive(addr);
